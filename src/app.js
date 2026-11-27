@@ -1,14 +1,15 @@
-
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 
+import authRoutes from "./routes/auth.routes.js";
+import errorHandler from "./middlewares/error.middleware.js";
+import AppError from "./utils/error/AppError.js";
+
 const app = express();
 
-// Security middleware
 app.use(helmet());
 
-// CORS configuration
 app.use(
   cors({
     origin: "http://localhost:5173",
@@ -16,13 +17,11 @@ app.use(
   })
 );
 
-// Parse incoming JSON
-app.use(express.json());
+app.use(express.json({ limit: "10mb" }));
 
-// Parse URL-encoded data
 app.use(express.urlencoded({ extended: true }));
 
-// Health check route
+// Root route
 app.get("/", (req, res) => {
   res.status(200).json({
     success: true,
@@ -36,5 +35,16 @@ app.get("/api/health", (req, res) => {
     message: "QuizMaster API is healthy",
   });
 });
+
+// Authentication routes
+app.use("/api/auth", authRoutes);
+
+// 404 - Route not found
+app.use((req, res, next) => {
+  next(new AppError(`Route not found: ${req.method} ${req.originalUrl}`, 404));
+});
+
+// Global error handler (must be last)
+app.use(errorHandler);
 
 export default app;
