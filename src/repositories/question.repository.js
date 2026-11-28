@@ -17,12 +17,14 @@ const QuestionRepository = {
   },
 
   // Find all questions of a quiz
-  async findByQuizId(quizId) {
+  async findByQuizId(quizId, transaction = null) {
     return await QuestionModel.findAll({
       where: { quizId },
       order: [["questionNumber", "ASC"]],
+      transaction,
     });
   },
+
 
   // Update question
   async update(id, updateData, transaction = null) {
