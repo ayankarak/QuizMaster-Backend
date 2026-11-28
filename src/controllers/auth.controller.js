@@ -12,6 +12,16 @@ const AuthController = {
     });
   }),
 
+  me: asyncHandler(async (req, res) => {
+    const user = await AuthService.getMe(req.user.id);
+
+    return res.status(200).json({
+      success: true,
+      message: "User profile fetched successfully",
+      data: user,
+    });
+  }),
+
   login: asyncHandler(async (req, res) => {
     const result = await AuthService.login(req.body);
 

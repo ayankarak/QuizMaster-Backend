@@ -28,6 +28,16 @@ const AuthService = {
     return userResponseDTO(user);
   },
 
+  async getMe(userId) {
+    const user = await UserRepository.findById(userId);
+
+    if (!user || !user.isActive) {
+      throw new AppError("User not found or inactive", 404);
+    }
+
+    return userResponseDTO(user);
+  },
+
   async login(loginData) {
     const { email, password } = loginData;
 
