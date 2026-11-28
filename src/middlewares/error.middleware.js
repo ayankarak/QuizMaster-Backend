@@ -1,12 +1,21 @@
 const errorHandler = (err, req, res, next) => {
-  console.error(err);
-
   const statusCode = err.statusCode || 500;
 
-  return res.status(statusCode).json({
+  // Log the error with request context
+  req.log?.error(
+    {
+      err,
+      requestId: req.id,
+      method: req.method,
+      url: req.originalUrl,
+    },
+    "Request failed"
+  );
+
+  res.status(statusCode).json({
     success: false,
     message:
-      statusCode === 500
+      statusCode >= 500
         ? "Internal server error"
         : err.message,
   });

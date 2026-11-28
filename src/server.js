@@ -4,6 +4,8 @@ import app from "./app.js";
 import sequelize from "./config/database.js";
 import "./models/index.js";
 
+import logger from "./config/logger.js";
+
 const PORT = process.env.PORT || 5000;
 
 const startServer = async () => {
@@ -14,11 +16,13 @@ const startServer = async () => {
 
     await sequelize.authenticate();
 
-    console.log("MySQL database connected successfully");
+    logger.info("MySQL database connected successfully");
 
     app.listen(PORT, () => {
-      console.log(`QuizMaster API running on port ${PORT}`);
-      console.log(`Server URL: http://localhost:${PORT}`);
+      logger.info(
+        { port: PORT },
+        "QuizMaster API server started"
+      );
     });
 
   } catch (error) {

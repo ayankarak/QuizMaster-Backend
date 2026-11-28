@@ -2,6 +2,8 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 
+import httpLogger from "./middlewares/http-logger.middleware.js";
+
 import authRoutes from "./routes/auth.routes.js";
 import errorHandler from "./middlewares/error.middleware.js";
 import AppError from "./utils/error/AppError.js";
@@ -22,6 +24,7 @@ app.use(
 app.use(express.json({ limit: "10mb" }));
 
 app.use(express.urlencoded({ extended: true }));
+app.use(httpLogger);
 
 // Root route
 app.get("/", (req, res) => {
