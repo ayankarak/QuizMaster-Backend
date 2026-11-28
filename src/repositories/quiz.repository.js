@@ -1,0 +1,63 @@
+import { QuizModel } from "../models/index.js";
+
+const QuizRepository = {
+  // Create a new quiz
+  async create(quizData, transaction = null) {
+    return await QuizModel.create(quizData, { transaction });
+  },
+
+  // Find quiz by ID
+  async findById(id, transaction = null) {
+    return await QuizModel.findByPk(id, { transaction });
+  },
+
+  // Find quiz with its questions
+  async findByIdWithQuestions(id) {
+    return await QuizModel.findByPk(id, {
+      include: [
+        {
+          association: "questions",
+        },
+      ],
+      order: [[{ model: QuizModel.associations.questions.target, as: "questions" }, "questionNumber", "ASC"]],
+    });
+  },
+
+  // Find all quizzes
+  async findAll(options = {}) {
+    return await QuizModel.findAll({
+      ...options,
+      order: [["createdAt", "DESC"]],
+    });
+  },
+
+  // Find quizzes created by a particular admin
+  async findByCreator(createdBy) {
+    return await QuizModel.findAll({
+      where: { createdBy },
+      order: [["createdAt", "DESC"]],
+    });
+  },
+
+  // Update quiz
+  async update(id, updateData, transaction = null) {
+    const quiz = await QuizModel.findByPk(id, { transaction });
+
+    if (!quiz) return null;
+
+    return await quiz.update(updateData, { transaction });
+  },
+
+  // Delete quiz
+  async delete(id, transaction = null) {
+    const quiz = await QuizModel.findByPk(id, { transaction });
+
+    if (!quiz) return null;
+
+    await quiz.destroy({ transaction });
+
+    return quiz;
+  },
+};
+
+export default QuizRepository;
