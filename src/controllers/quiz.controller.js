@@ -19,6 +19,16 @@ const QuizController = {
     });
   }),
 
+  generateQuiz: asyncHandler(async (req, res) => {
+    const preview = await QuizService.generateQuiz(req.body);
+
+    res.status(200).json({
+      success: true,
+      message: "Questions generated successfully",
+      data: preview,
+    });
+  }),
+
   // Get all quizzes created by the logged-in admin
   getMyQuizzes: asyncHandler(async (req, res) => {
     const quizzes = await QuizService.getMyQuizzes(req.user.id);

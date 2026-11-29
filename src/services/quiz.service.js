@@ -1,3 +1,4 @@
+
 import sequelize from "../config/database.js";
 
 import QuizRepository from "../repositories/quiz.repository.js";
@@ -9,17 +10,20 @@ import quizDetailsDTO from "../dto/quiz/quiz-details.dto.js";
 import AppError from "../utils/error/AppError.js";
 import logger from "../config/logger.js";
 
+import GeminiService from "./gemini.service.js";
+
 const QuizService = {
     // Create a quiz along with its AI-generated questions
     async createQuiz(quizData, questions, adminId) {
         if (!Array.isArray(questions) || questions.length === 0) {
-            throw new AppError("A quiz must contain at least one question", 400);
+            throw new AppError(
+                "A quiz must contain at least one question",
+                400
+            );
         }
 
-        const totalMarks = questions.reduce(
-            (total, question) => total + (question.marks ?? 1),
-            0
-        );
+        // Every question carries exactly 1 mark
+        const totalMarks = questions.length;
 
         if (quizData.passingMarks > totalMarks) {
             throw new AppError(
@@ -28,6 +32,7 @@ const QuizService = {
             );
         }
 
+        // Save quiz and questions atomically
         const result = await sequelize.transaction(async (transaction) => {
             const quiz = await QuizRepository.create(
                 {
@@ -39,10 +44,13 @@ const QuizService = {
             );
 
             const formattedQuestions = questions.map((question, index) => ({
-                ...question,
+                questionText: question.questionText,
+                options: question.options,
+                correctAnswer: question.correctAnswer,
+                explanation: question.explanation,
                 quizId: quiz.id,
                 questionNumber: index + 1,
-                marks: question.marks ?? 1,
+                marks: 1,
             }));
 
             await QuestionRepository.bulkCreate(
@@ -63,7 +71,23 @@ const QuizService = {
             },
             "Quiz created successfully"
         );
+
         return quizDetailsDTO(createdQuiz, true);
+    },
+
+    // Generate questions using Gemini AI
+    async generateQuiz(generationData) {
+        const questions = await GeminiService.generateQuestions(
+            generationData
+        );
+
+        return {
+            topic: generationData.topic,
+            category: generationData.category,
+            difficulty: generationData.difficulty,
+            questionCount: generationData.questionCount,
+            questions,
+        };
     },
 
     // Get all quizzes created by the logged-in admin
@@ -92,22 +116,26 @@ const QuizService = {
             throw new AppError("Quiz not found", 404);
         }
 
-        // Check publishing requirements
-        if (updateData.status === "PUBLISHED") {
-            const totalMarks = (quiz.questions || []).reduce(
-                (total, question) => total + question.marks,
-                0
-            );
+        // Calculate total marks
+        const totalMarks = (quiz.questions || []).reduce(
+            (total, question) => total + question.marks,
+            0
+        );
 
+        // Validate passing marks whenever the quiz is or will be published
+        const willBePublished =
+            updateData.status === "PUBLISHED" ||
+            (!updateData.status && quiz.status === "PUBLISHED");
+
+        const passingMarks = updateData.passingMarks ?? quiz.passingMarks;
+
+        if (willBePublished) {
             if (totalMarks === 0) {
                 throw new AppError(
                     "Add questions before publishing the quiz",
                     400
                 );
             }
-
-            const passingMarks =
-                updateData.passingMarks ?? quiz.passingMarks;
 
             if (passingMarks > totalMarks) {
                 throw new AppError(
@@ -135,6 +163,11 @@ const QuizService = {
         }
 
         await QuizRepository.delete(quizId);
+
+        logger.info(
+            { quizId },
+            "Quiz deleted successfully"
+        );
 
         return {
             id: quizId,
