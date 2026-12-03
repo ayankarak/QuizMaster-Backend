@@ -1,4 +1,3 @@
-
 import { Router } from "express";
 
 import QuizController from "../controllers/quiz.controller.js";

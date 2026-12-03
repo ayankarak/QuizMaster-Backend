@@ -1,4 +1,3 @@
-
 const Quiz = (sequelize, DataTypes) => {
   return sequelize.define(
     "Quiz",

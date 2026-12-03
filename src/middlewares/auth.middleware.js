@@ -1,4 +1,3 @@
-
 import jwt from "jsonwebtoken";
 import UserRepository from "../repositories/user.repository.js";
 import AppError from "../utils/error/AppError.js";

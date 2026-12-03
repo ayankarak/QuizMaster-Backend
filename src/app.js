@@ -10,6 +10,7 @@ import AppError from "./utils/error/AppError.js";
 import quizRoutes from "./routes/quiz.routes.js";
 import questionRoutes from "./routes/question.routes.js";
 import adminRoutes from "./routes/admin.routes.js";
+import quizAttemptRoutes from "./routes/quiz-attempt.routes.js";
 
 const app = express();
 
@@ -47,6 +48,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/quizzes", quizRoutes);
 app.use("/api/questions", questionRoutes);
+app.use("/api/attempts", quizAttemptRoutes);
 
 // 404 - Route not found
 app.use((req, res, next) => {

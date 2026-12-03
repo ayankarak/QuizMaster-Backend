@@ -1,4 +1,3 @@
-
 const User = (sequelize, DataTypes) => {
   return sequelize.define(
     "User",
