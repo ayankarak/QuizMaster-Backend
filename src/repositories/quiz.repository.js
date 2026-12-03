@@ -1,3 +1,4 @@
+import { Op } from "sequelize";
 import { QuizModel } from "../models/index.js";
 
 const QuizRepository = {
@@ -19,7 +20,16 @@ const QuizRepository = {
           association: "questions",
         },
       ],
-      order: [[{ model: QuizModel.associations.questions.target, as: "questions" }, "questionNumber", "ASC"]],
+      order: [
+        [
+          {
+            model: QuizModel.associations.questions.target,
+            as: "questions",
+          },
+          "questionNumber",
+          "ASC",
+        ],
+      ],
     });
   },
 
@@ -27,6 +37,34 @@ const QuizRepository = {
   async findAll(options = {}) {
     return await QuizModel.findAll({
       ...options,
+      order: [["createdAt", "DESC"]],
+    });
+  },
+
+  // Find published quizzes with optional search and filters
+  async findPublished({ search, category, difficulty } = {}) {
+    const where = {
+      status: "PUBLISHED",
+    };
+
+    if (category) {
+      where.category = category;
+    }
+
+    if (difficulty) {
+      where.difficulty = difficulty;
+    }
+
+    if (search) {
+      where[Op.or] = [
+        { title: { [Op.like]: `%${search}%` } },
+        { description: { [Op.like]: `%${search}%` } },
+        { category: { [Op.like]: `%${search}%` } },
+      ];
+    }
+
+    return await QuizModel.findAll({
+      where,
       order: [["createdAt", "DESC"]],
     });
   },

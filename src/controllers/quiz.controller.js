@@ -29,6 +29,36 @@ const QuizController = {
     });
   }),
 
+
+  // Get published quizzes for students
+  getPublishedQuizzes: asyncHandler(async (req, res) => {
+    const { search, category, difficulty } = req.query;
+
+    const quizzes = await QuizService.getPublishedQuizzes({
+      search,
+      category,
+      difficulty,
+    });
+
+    res.status(200).json({
+      success: true,
+      data: quizzes,
+    });
+  }),
+
+  // Get one published quiz without its answers
+  getPublishedQuizById: asyncHandler(async (req, res) => {
+    const quiz = await QuizService.getPublishedQuizById(
+      req.params.quizId
+    );
+
+    res.status(200).json({
+      success: true,
+      data: quiz,
+    });
+  }),
+
+
   // Get all quizzes created by the logged-in admin
   getMyQuizzes: asyncHandler(async (req, res) => {
     const quizzes = await QuizService.getMyQuizzes(req.user.id);

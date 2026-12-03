@@ -90,6 +90,27 @@ const QuizService = {
         };
     },
 
+
+    // Get all published quizzes for students
+    async getPublishedQuizzes(filters = {}) {
+        const quizzes = await QuizRepository.findPublished(filters);
+
+        return quizzes.map((quiz) => quizResponseDTO(quiz));
+    },
+
+    // Get a published quiz with questions, but without answers
+    async getPublishedQuizById(quizId) {
+        const quiz = await QuizRepository.findByIdWithQuestions(quizId);
+
+        if (!quiz || quiz.status !== "PUBLISHED") {
+            throw new AppError("Published quiz not found", 404);
+        }
+
+        // false ensures correctAnswer and explanation are not included
+        return quizDetailsDTO(quiz, false);
+    },
+
+
     // Get all quizzes created by the logged-in admin
     async getMyQuizzes(adminId) {
         const quizzes = await QuizRepository.findByCreator(adminId);

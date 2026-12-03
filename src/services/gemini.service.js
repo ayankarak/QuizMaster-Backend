@@ -1,6 +1,7 @@
 import { ai, GEMINI_MODEL } from "../config/gemini.js";
 import AppError from "../utils/error/AppError.js";
 import generatedQuestionsSchema from "../validators/quiz/generated-questions.validator.js";
+import logger from "../config/logger.js";
 
 const questionResponseSchema = {
     type: "array",
@@ -87,6 +88,12 @@ Instructions:
 
             try {
                 questions = JSON.parse(response.text);
+                if (!Array.isArray(questions)) {
+                    throw new AppError(
+                        "Gemini response must be an array of questions",
+                        502
+                    );
+                }
             } catch {
                 throw new AppError(
                     "Gemini returned an invalid JSON response",
@@ -115,6 +122,17 @@ Instructions:
             return validationResult.data;
 
         } catch (error) {
+            logger.error(
+                {
+                    name: error.name,
+                    message: error.message,
+                    status: error.status,
+                    code: error.code,
+                    details: error.details,
+                },
+                "Gemini API generation failed"
+            );
+
             if (error instanceof AppError) {
                 throw error;
             }
