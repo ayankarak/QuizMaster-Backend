@@ -1,3 +1,4 @@
+
 import { Router } from "express";
 
 import QuizAttemptController from "../controllers/quiz-attempt.controller.js";
@@ -5,28 +6,62 @@ import QuizAttemptController from "../controllers/quiz-attempt.controller.js";
 import authMiddleware from "../middlewares/auth.middleware.js";
 import authorizeRoles from "../middlewares/role.middleware.js";
 import validate from "../middlewares/validate.middleware.js";
+import validateParams from "../middlewares/validate-params.middleware.js";
 
 import { startAttemptSchema } from "../validators/quiz-attempt/start-attempt.validator.js";
-import { submitAttemptSchema } from "../validators/quiz-attempt/submit-attempt.validator.js";
+
+
+import {
+    submitAttemptParamsSchema,
+    submitAttemptSchema,
+} from "../validators/quiz-attempt/submit-attempt.validator.js";
 
 const router = Router();
 
-// All attempt routes require authentication
 router.use(authMiddleware);
-
-// Only students can start and submit quiz attempts
 router.use(authorizeRoles("STUDENT"));
 
-router.post( "/quizzes/:quizId/start", validate(startAttemptSchema), QuizAttemptController.startAttempt );
+// Start attempt
+router.post(
+    "/quizzes/:quizId/start",
+    validateParams(startAttemptSchema),
+    QuizAttemptController.startAttempt
+);
 
-router.post( "/:attemptId/submit", validate(submitAttemptSchema), QuizAttemptController.submitAttempt );
+// Save answers
+router.patch(
+    "/:attemptId/answers",
+    validateParams(submitAttemptParamsSchema),
+    validate(submitAttemptSchema),
+    QuizAttemptController.saveAnswers
+);
 
-router.get( "/:attemptId/result", validate(submitAttemptSchema.pick({ params: true })), QuizAttemptController.getAttemptResult );
+// Resume attempt
+router.get(
+    "/:attemptId/resume",
+    validateParams(submitAttemptParamsSchema),
+    QuizAttemptController.resumeAttempt
+);
 
-router.get( "/my-attempts", QuizAttemptController.getMyAttempts );
+// Submit attempt
+router.post(
+    "/:attemptId/submit",
+    validateParams(submitAttemptParamsSchema),
+    validate(submitAttemptSchema),
+    QuizAttemptController.submitAttempt
+);
 
-router.patch( "/:attemptId/answers", validate(submitAttemptSchema), QuizAttemptController.saveAnswers );
+// Get result
+router.get(
+    "/:attemptId/result",
+    validateParams(submitAttemptParamsSchema),
+    QuizAttemptController.getAttemptResult
+);
 
-router.get( "/:attemptId/resume", validate(submitAttemptSchema.pick({ params: true })), QuizAttemptController.resumeAttempt );
+// Student attempt history
+router.get(
+    "/my-attempts",
+    QuizAttemptController.getMyAttempts
+);
 
 export default router;
