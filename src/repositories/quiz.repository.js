@@ -1,4 +1,4 @@
-import { Op } from "sequelize";
+import { Op, literal } from "sequelize";
 import { QuizModel } from "../models/index.js";
 
 const QuizRepository = {
@@ -41,6 +41,14 @@ const QuizRepository = {
     });
   },
 
+  // Question count as a SQL subquery, so quiz lists need no extra queries
+  totalQuestionsAttribute: [
+    literal(
+      "(SELECT COUNT(*) FROM `questions` AS `q` WHERE `q`.`quizId` = `Quiz`.`id`)"
+    ),
+    "totalQuestions",
+  ],
+
   // Find published quizzes with optional search and filters
   async findPublished({ search, category, difficulty } = {}) {
     const where = {
@@ -64,8 +72,17 @@ const QuizRepository = {
     }
 
     return await QuizModel.findAll({
+      attributes: { include: [QuizRepository.totalQuestionsAttribute] },
       where,
       order: [["createdAt", "DESC"]],
+    });
+  },
+
+  // Find one published quiz (with its question count, without questions)
+  async findPublishedById(id) {
+    return await QuizModel.findOne({
+      attributes: { include: [QuizRepository.totalQuestionsAttribute] },
+      where: { id, status: "PUBLISHED" },
     });
   },
 

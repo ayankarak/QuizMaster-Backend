@@ -64,6 +64,14 @@ const QuizAttempt = (sequelize, DataTypes) => {
         allowNull: false,
       },
 
+      // Passing marks that applied when the attempt started, so later quiz
+      // edits never change an existing result. Null only for rows created
+      // before this column existed (they fall back to the quiz's value).
+      passingMarks: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+      },
+
       status: {
         type: DataTypes.ENUM(
           "IN_PROGRESS",

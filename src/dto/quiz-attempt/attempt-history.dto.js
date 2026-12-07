@@ -1,3 +1,9 @@
+import {
+    calculatePercentage,
+    calculateTimeTakenSeconds,
+    isPassed,
+    resolvePassingMarks,
+} from "../../utils/helper/attempt-metrics.js";
 
 const attemptHistoryDTO = (attempt) => ({
     attemptId: attempt.id,
@@ -7,15 +13,15 @@ const attemptHistoryDTO = (attempt) => ({
     difficulty: attempt.quiz?.difficulty ?? null,
     score: attempt.score,
     totalMarks: attempt.totalMarks,
-    percentage:
-        attempt.totalMarks > 0
-            ? Number(
-                  ((attempt.score / attempt.totalMarks) * 100).toFixed(2)
-              )
-            : 0,
+    percentage: calculatePercentage(attempt.score, attempt.totalMarks),
+    passingMarks: resolvePassingMarks(attempt),
+    // null while the attempt is still in progress
+    passed: isPassed(attempt),
     status: attempt.status,
     startedAt: attempt.startedAt,
+    expiresAt: attempt.expiresAt,
     submittedAt: attempt.submittedAt,
+    timeTakenSeconds: calculateTimeTakenSeconds(attempt),
 });
 
 export default attemptHistoryDTO;

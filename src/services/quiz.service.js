@@ -6,6 +6,7 @@ import QuestionRepository from "../repositories/question.repository.js";
 
 import quizResponseDTO from "../dto/quiz/quiz-response.dto.js";
 import quizDetailsDTO from "../dto/quiz/quiz-details.dto.js";
+import publishedQuizDTO from "../dto/quiz/published-quiz.dto.js";
 
 import AppError from "../utils/error/AppError.js";
 import logger from "../config/logger.js";
@@ -95,19 +96,20 @@ const QuizService = {
     async getPublishedQuizzes(filters = {}) {
         const quizzes = await QuizRepository.findPublished(filters);
 
-        return quizzes.map((quiz) => quizResponseDTO(quiz));
+        return quizzes.map((quiz) => publishedQuizDTO(quiz));
     },
 
-    // Get a published quiz with questions, but without answers
+    // Get one published quiz for the student's quiz details page.
+    // Questions are deliberately not included: students only see them once
+    // their own timed attempt has started.
     async getPublishedQuizById(quizId) {
-        const quiz = await QuizRepository.findByIdWithQuestions(quizId);
+        const quiz = await QuizRepository.findPublishedById(quizId);
 
-        if (!quiz || quiz.status !== "PUBLISHED") {
+        if (!quiz) {
             throw new AppError("Published quiz not found", 404);
         }
 
-        // false ensures correctAnswer and explanation are not included
-        return quizDetailsDTO(quiz, false);
+        return publishedQuizDTO(quiz);
     },
 
 

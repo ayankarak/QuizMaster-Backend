@@ -12,13 +12,20 @@ const errorHandler = (err, req, res, next) => {
     "Request failed"
   );
 
-  res.status(statusCode).json({
+  const body = {
     success: false,
     message:
       statusCode >= 500
         ? "Internal server error"
         : err.message,
-  });
+  };
+
+  // Safe, machine-readable details for client errors (never for 5xx)
+  if (statusCode < 500 && err.details) {
+    body.data = err.details;
+  }
+
+  res.status(statusCode).json(body);
 };
 
 export default errorHandler;

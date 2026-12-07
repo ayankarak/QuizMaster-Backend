@@ -1,46 +1,63 @@
+import {
+    calculateDurationMinutes,
+    calculatePercentage,
+    calculateTimeTakenSeconds,
+    countAnswers,
+    isPassed,
+    resolvePassingMarks,
+} from "../../utils/helper/attempt-metrics.js";
 
 const attemptResultDTO = (attempt) => {
     const quiz = attempt.quiz;
-
-    const percentage =
-        attempt.totalMarks > 0
-            ? Number(
-                  ((attempt.score / attempt.totalMarks) * 100).toFixed(2)
-              )
-            : 0;
+    const questions = attempt.questionsSnapshot;
+    const answers = attempt.answers || {};
+    const { correct, incorrect, unanswered } = countAnswers(
+        questions,
+        answers
+    );
 
     const result = {
         attemptId: attempt.id,
-        quizId: quiz.id,
+        quizId: attempt.quizId,
         quizTitle: quiz.title,
+        category: quiz.category,
+        difficulty: quiz.difficulty,
+        status: attempt.status,
         score: attempt.score,
         totalMarks: attempt.totalMarks,
-        percentage,
-        passingMarks: quiz.passingMarks,
-        passed: attempt.score >= quiz.passingMarks,
-        status: attempt.status,
+        percentage: calculatePercentage(attempt.score, attempt.totalMarks),
+        passingMarks: resolvePassingMarks(attempt),
+        passed: isPassed(attempt),
+        totalQuestions: questions.length,
+        correctAnswers: correct,
+        incorrectAnswers: incorrect,
+        unanswered,
+        durationMinutes: calculateDurationMinutes(questions.length),
         startedAt: attempt.startedAt,
         submittedAt: attempt.submittedAt,
+        timeTakenSeconds: calculateTimeTakenSeconds(attempt),
         showAnswers: quiz.showAnswers,
     };
 
-    // Reveal answers and explanations only when admin allows it.
+    // Reveal answers and explanations only when the admin allows it.
+    // (Only reachable once the attempt is finished.)
     if (quiz.showAnswers) {
-        result.questions = attempt.questionsSnapshot.map((question) => ({
-            questionId: question.questionId,
-            questionText: question.questionText,
-            options: question.options,
-            selectedAnswer:
-                attempt.answers[String(question.questionId)] ?? null,
-            correctAnswer: question.correctAnswer,
-            explanation: question.explanation,
-            marks: question.marks,
-            earnedMarks:
-                attempt.answers[String(question.questionId)] ===
-                question.correctAnswer
-                    ? question.marks
-                    : 0,
-        }));
+        result.questions = questions.map((question) => {
+            const selected = answers[String(question.questionId)] ?? null;
+
+            return {
+                questionId: question.questionId,
+                questionNumber: question.questionNumber,
+                questionText: question.questionText,
+                options: question.options,
+                selectedAnswer: selected,
+                correctAnswer: question.correctAnswer,
+                explanation: question.explanation ?? null,
+                marks: question.marks,
+                earnedMarks:
+                    selected === question.correctAnswer ? question.marks : 0,
+            };
+        });
     }
 
     return result;

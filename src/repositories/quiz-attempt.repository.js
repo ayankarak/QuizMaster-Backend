@@ -9,6 +9,15 @@ const QuizAttemptRepository = {
         return QuizAttemptModel.findByPk(id, { transaction });
     },
 
+    // Locks the row until the transaction ends, so two requests cannot
+    // save, submit or expire the same attempt at the same time.
+    async findByIdForUpdate(id, transaction) {
+        return QuizAttemptModel.findByPk(id, {
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+        });
+    },
+
     async findByStudentAndQuiz(userId, quizId, transaction = null) {
         return QuizAttemptModel.findOne({
             where: { userId, quizId },
@@ -45,12 +54,18 @@ const QuizAttemptRepository = {
                 {
                     model: QuizModel,
                     as: "quiz",
-                    attributes: ["id", "title", "passingMarks", "showAnswers",],
+                    attributes: [
+                        "id",
+                        "title",
+                        "category",
+                        "difficulty",
+                        "passingMarks",
+                        "showAnswers",
+                    ],
                 },
             ],
         });
     },
-
 
     async findByStudentWithQuiz(userId) {
         return QuizAttemptModel.findAll({
@@ -59,14 +74,18 @@ const QuizAttemptRepository = {
                 {
                     model: QuizModel,
                     as: "quiz",
-                    attributes: [ "id", "title", "category", "difficulty", ],
+                    attributes: [
+                        "id",
+                        "title",
+                        "category",
+                        "difficulty",
+                        "passingMarks",
+                    ],
                 },
             ],
             order: [["createdAt", "DESC"]],
         });
     },
-
-
 };
 
 export default QuizAttemptRepository;

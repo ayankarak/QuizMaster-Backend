@@ -1,4 +1,3 @@
-
 import { Router } from "express";
 
 import QuizAttemptController from "../controllers/quiz-attempt.controller.js";
@@ -10,7 +9,6 @@ import validateParams from "../middlewares/validate-params.middleware.js";
 
 import { startAttemptSchema } from "../validators/quiz-attempt/start-attempt.validator.js";
 
-
 import {
     submitAttemptParamsSchema,
     submitAttemptSchema,
@@ -21,11 +19,21 @@ const router = Router();
 router.use(authMiddleware);
 router.use(authorizeRoles("STUDENT"));
 
-// Start attempt
+// Student attempt history
+router.get("/my-attempts", QuizAttemptController.getMyAttempts);
+
+// Start attempt (or resume / report the existing one)
 router.post(
     "/quizzes/:quizId/start",
     validateParams(startAttemptSchema),
     QuizAttemptController.startAttempt
+);
+
+// Does the student already have an attempt for this quiz?
+router.get(
+    "/quizzes/:quizId/status",
+    validateParams(startAttemptSchema),
+    QuizAttemptController.getQuizAttemptStatus
 );
 
 // Save answers
@@ -56,12 +64,6 @@ router.get(
     "/:attemptId/result",
     validateParams(submitAttemptParamsSchema),
     QuizAttemptController.getAttemptResult
-);
-
-// Student attempt history
-router.get(
-    "/my-attempts",
-    QuizAttemptController.getMyAttempts
 );
 
 export default router;

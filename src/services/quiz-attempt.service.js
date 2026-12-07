@@ -1,106 +1,197 @@
+import sequelize from "../config/database.js";
+
 import QuizRepository from "../repositories/quiz.repository.js";
 import QuizAttemptRepository from "../repositories/quiz-attempt.repository.js";
 
-import startAttemptDTO from "../dto/quiz-attempt/start-attempt.dto.js";
+import attemptSessionDTO from "../dto/quiz-attempt/attempt-session.dto.js";
+import attemptStatusDTO from "../dto/quiz-attempt/attempt-status.dto.js";
 import submitAttemptDTO from "../dto/quiz-attempt/submit-attempt.dto.js";
+import attemptResultDTO from "../dto/quiz-attempt/attempt-result.dto.js";
+import attemptHistoryDTO from "../dto/quiz-attempt/attempt-history.dto.js";
 
 import AppError from "../utils/error/AppError.js";
 import logger from "../config/logger.js";
-import attemptResultDTO from "../dto/quiz-attempt/attempt-result.dto.js";
-import attemptHistoryDTO from "../dto/quiz-attempt/attempt-history.dto.js";
-import resumeAttemptDTO from "../dto/quiz-attempt/resume-attempt.dto.js";
+import {
+    ATTEMPT_STATUS,
+    MINUTES_PER_QUESTION,
+    calculateScore,
+} from "../utils/helper/attempt-metrics.js";
 
-const calculateScore = (questions, answers = {}) =>
-    questions.reduce(
-        (total, question) =>
-            answers[String(question.questionId)] === question.correctAnswer
-                ? total + question.marks
-                : total,
-        0
+const VALID_OPTIONS = ["A", "B", "C", "D"];
+
+// A submit that arrives just after the deadline (network latency, the last
+// autosave being flushed) still counts its answers. After this window only
+// the answers that were already saved are scored.
+const SUBMIT_GRACE_MS = 15 * 1000;
+
+const hasDeadlinePassed = (attempt, now = new Date()) =>
+    now.getTime() >= new Date(attempt.expiresAt).getTime();
+
+// A missing attempt and someone else's attempt look identical (404),
+// so attempt IDs cannot be probed.
+const assertOwner = (attempt, userId) => {
+    if (!attempt || attempt.userId !== userId) {
+        throw new AppError("Quiz attempt not found", 404);
+    }
+};
+
+const attemptEndedError = (attempt) =>
+    new AppError("This quiz attempt has already ended", 409, {
+        code: "ATTEMPT_ENDED",
+        attemptId: attempt.id,
+        quizId: attempt.quizId,
+        status: attempt.status,
+    });
+
+const validateAnswers = (attempt, answers) => {
+    if (!answers || typeof answers !== "object" || Array.isArray(answers)) {
+        throw new AppError("Invalid answers format", 400);
+    }
+
+    const validQuestionIds = new Set(
+        attempt.questionsSnapshot.map((question) =>
+            String(question.questionId)
+        )
     );
 
-// A student already has an attempt for this quiz:
-// resume it if it is still running, otherwise explain why they cannot start.
-const handleExistingAttempt = async (attempt, quiz) => {
-    const now = new Date();
+    for (const [questionId, selectedAnswer] of Object.entries(answers)) {
+        if (!validQuestionIds.has(questionId)) {
+            throw new AppError("Invalid question ID in answers", 400);
+        }
 
-    if (
-        attempt.status === "IN_PROGRESS" &&
-        now < new Date(attempt.expiresAt)
-    ) {
-        return startAttemptDTO(attempt, quiz);
+        if (
+            selectedAnswer !== null &&
+            !VALID_OPTIONS.includes(selectedAnswer)
+        ) {
+            throw new AppError("Invalid answer option", 400);
+        }
+    }
+};
+
+// Incoming answers are merged over the saved ones. A null value clears
+// the answer for that question.
+const mergeAnswers = (savedAnswers, incomingAnswers) => {
+    const merged = { ...(savedAnswers || {}) };
+
+    for (const [questionId, selectedAnswer] of Object.entries(
+        incomingAnswers
+    )) {
+        if (selectedAnswer === null) {
+            delete merged[questionId];
+        } else {
+            merged[questionId] = selectedAnswer;
+        }
     }
 
-    let finalAttempt = attempt;
+    return merged;
+};
 
-    // Time ran out while the student was away: finalize it now
-    if (attempt.status === "IN_PROGRESS") {
-        finalAttempt = await QuizAttemptRepository.update(attempt.id, {
-            score: calculateScore(
-                attempt.questionsSnapshot,
-                attempt.answers
-            ),
-            submittedAt: now,
-            status: "EXPIRED",
-        });
-    }
+// Must run inside a transaction while the attempt row is locked.
+// The attempt ended at its deadline, so that is its submission time.
+const expireLockedAttempt = (attempt, transaction) =>
+    QuizAttemptRepository.update(
+        attempt.id,
+        {
+            score: calculateScore(attempt.questionsSnapshot, attempt.answers),
+            submittedAt: attempt.expiresAt,
+            status: ATTEMPT_STATUS.EXPIRED,
+        },
+        transaction
+    );
 
-    throw new AppError("You have already attempted this quiz", 409, {
-        attemptId: finalAttempt.id,
-        status: finalAttempt.status,
+// Finalizes an attempt whose deadline passed while the student was away.
+// Safe to call repeatedly and from concurrent requests.
+const finalizeIfExpired = (attemptId) =>
+    sequelize.transaction(async (transaction) => {
+        const attempt = await QuizAttemptRepository.findByIdForUpdate(
+            attemptId,
+            transaction
+        );
+
+        if (
+            !attempt ||
+            attempt.status !== ATTEMPT_STATUS.IN_PROGRESS ||
+            !hasDeadlinePassed(attempt)
+        ) {
+            return attempt;
+        }
+
+        const expired = await expireLockedAttempt(attempt, transaction);
+
+        logger.info(
+            { attemptId, userId: attempt.userId, score: expired.score },
+            "Expired quiz attempt finalized"
+        );
+
+        return expired;
+    });
+
+// The student already has an attempt: resume it if it is still running,
+// otherwise (submitted / expired) return its status so the client can open
+// the result page.
+const resolveExistingAttempt = async (existingAttempt, quiz) => {
+    const attempt = await finalizeIfExpired(existingAttempt.id);
+
+    return attemptSessionDTO(attempt, {
+        title: quiz.title,
+        created: false,
     });
 };
 
 const QuizAttemptService = {
-    // Start a quiz attempt, or resume the student's running attempt.
-    // Returns { attempt, created }.
+    // Create the student's attempt, or return the existing one.
+    // Always returns the attemptSessionDTO shape.
     async startAttempt(userId, quizId) {
-        const quiz = await QuizRepository.findByIdWithQuestions(quizId);
+        const quiz = await QuizRepository.findById(quizId);
 
         if (!quiz) {
             throw new AppError("Quiz not found or not available", 404);
         }
 
-        // Check existing attempt first so a refresh still resumes even if
-        // the quiz was unpublished mid-attempt.
+        // Existing attempts are checked before the published status so a
+        // student can still resume (or open the result of) a quiz that was
+        // unpublished after they started it.
         const existingAttempt =
-            await QuizAttemptRepository.findByStudentAndQuiz(
-                userId,
-                quizId
-            );
+            await QuizAttemptRepository.findByStudentAndQuiz(userId, quizId);
 
         if (existingAttempt) {
-            return {
-                attempt: await handleExistingAttempt(existingAttempt, quiz),
-                created: false,
-            };
+            return resolveExistingAttempt(existingAttempt, quiz);
         }
 
         if (quiz.status !== "PUBLISHED") {
             throw new AppError("Quiz not found or not available", 404);
         }
 
-        if (!quiz.questions || quiz.questions.length === 0) {
+        const quizWithQuestions =
+            await QuizRepository.findByIdWithQuestions(quizId);
+
+        if (
+            !quizWithQuestions.questions ||
+            quizWithQuestions.questions.length === 0
+        ) {
             throw new AppError("This quiz has no questions", 400);
         }
 
         // Business rule: 4 minutes per question, calculated on the server
         const startedAt = new Date();
-        const durationMinutes = quiz.questions.length * 4;
+        const durationMinutes =
+            quizWithQuestions.questions.length * MINUTES_PER_QUESTION;
         const expiresAt = new Date(
             startedAt.getTime() + durationMinutes * 60 * 1000
         );
 
-        // Save a snapshot so later quiz edits do not affect this attempt
-        const questionsSnapshot = quiz.questions.map((question) => ({
-            questionId: question.id,
-            questionText: question.questionText,
-            options: question.options,
-            correctAnswer: question.correctAnswer,
-            explanation: question.explanation,
-            questionNumber: question.questionNumber,
-            marks: question.marks,
-        }));
+        // Snapshot so later quiz edits never affect this attempt
+        const questionsSnapshot = quizWithQuestions.questions.map(
+            (question) => ({
+                questionId: question.id,
+                questionText: question.questionText,
+                options: question.options,
+                correctAnswer: question.correctAnswer,
+                explanation: question.explanation,
+                questionNumber: question.questionNumber,
+                marks: question.marks,
+            })
+        );
 
         let attempt;
 
@@ -116,11 +207,12 @@ const QuizAttemptService = {
                     (total, question) => total + question.marks,
                     0
                 ),
-                status: "IN_PROGRESS",
+                passingMarks: quiz.passingMarks,
+                status: ATTEMPT_STATUS.IN_PROGRESS,
             });
         } catch (error) {
-            // Two simultaneous requests: the DB unique constraint stopped
-            // the second one. Return the attempt the first one created.
+            // Two simultaneous requests: the unique (userId, quizId)
+            // constraint stopped the second one. Use the first one's attempt.
             if (error.name === "SequelizeUniqueConstraintError") {
                 const winner =
                     await QuizAttemptRepository.findByStudentAndQuiz(
@@ -129,10 +221,7 @@ const QuizAttemptService = {
                     );
 
                 if (winner) {
-                    return {
-                        attempt: await handleExistingAttempt(winner, quiz),
-                        created: false,
-                    };
+                    return resolveExistingAttempt(winner, quiz);
                 }
             }
 
@@ -144,116 +233,167 @@ const QuizAttemptService = {
             "Quiz attempt started"
         );
 
-        // DTO excludes correct answers and explanations
-        return { attempt: startAttemptDTO(attempt, quiz), created: true };
+        return attemptSessionDTO(attempt, {
+            title: quiz.title,
+            created: true,
+        });
     },
 
-    // Submit a quiz attempt
-    async submitAttempt(userId, attemptId, answers) {
-        const attempt = await QuizAttemptRepository.findById(attemptId);
+    // Same response shape as startAttempt, for a known attempt ID.
+    async resumeAttempt(userId, attemptId) {
+        const existing = await QuizAttemptRepository.findById(attemptId);
+        assertOwner(existing, userId);
 
-        if (!attempt || attempt.userId !== userId) {
-            throw new AppError("Quiz attempt not found", 404);
-        }
+        await finalizeIfExpired(attemptId);
 
-        if (attempt.status !== "IN_PROGRESS") {
-            throw new AppError(
-                "This quiz attempt has already ended",
-                400
-            );
-        }
+        const attempt = await QuizAttemptRepository.findByIdWithQuiz(attemptId);
 
-        // Validate the answers object
-        if (
-            !answers ||
-            typeof answers !== "object" ||
-            Array.isArray(answers)
-        ) {
-            throw new AppError("Invalid answers format", 400);
-        }
+        return attemptSessionDTO(attempt, {
+            title: attempt.quiz?.title,
+            created: false,
+        });
+    },
 
-        const questions = attempt.questionsSnapshot;
-
-        const validQuestionIds = new Set(
-            questions.map((question) => String(question.questionId))
+    // Tells the client whether to show Start, Resume or View Result
+    async getQuizAttemptStatus(userId, quizId) {
+        const existing = await QuizAttemptRepository.findByStudentAndQuiz(
+            userId,
+            quizId
         );
 
-        // Validate question IDs and selected options
-        for (const [questionId, selectedAnswer] of Object.entries(answers)) {
-            if (!validQuestionIds.has(String(questionId))) {
-                throw new AppError(
-                    "Invalid question ID in answers",
-                    400
-                );
-            }
-
-            if (
-                selectedAnswer !== null &&
-                !["A", "B", "C", "D"].includes(selectedAnswer)
-            ) {
-                throw new AppError(
-                    "Invalid answer option",
-                    400
-                );
-            }
+        if (!existing) {
+            return attemptStatusDTO(null, quizId);
         }
 
-        // Check whether the attempt has expired
-        const now = new Date();
+        const attempt = await finalizeIfExpired(existing.id);
 
-        const isExpired =
-            now >= new Date(attempt.expiresAt);
+        return attemptStatusDTO(attempt, quizId);
+    },
 
-        // Calculate score on the backend
-        let score = 0;
-
-        for (const question of questions) {
-            const selectedAnswer =
-                answers[String(question.questionId)];
-
-            if (selectedAnswer === question.correctAnswer) {
-                score += question.marks;
-            }
-        }
-
-        // Save the final attempt
-        const updatedAttempt = await QuizAttemptRepository.update(
-            attemptId,
-            {
-                answers,
-                score,
-                submittedAt: now,
-                status: isExpired ? "EXPIRED" : "SUBMITTED",
-            }
-        );
-
-        logger.info(
-            {
+    // Autosave. Returns 409 (with attemptId/status) if the attempt has ended.
+    async saveAnswers(userId, attemptId, answers) {
+        const outcome = await sequelize.transaction(async (transaction) => {
+            const attempt = await QuizAttemptRepository.findByIdForUpdate(
                 attemptId,
-                userId,
-                score,
-                totalMarks: attempt.totalMarks,
-                status: updatedAttempt.status,
-            },
-            "Quiz attempt submitted"
-        );
+                transaction
+            );
+            assertOwner(attempt, userId);
 
-        // DTO handles the response structure
-        return submitAttemptDTO(updatedAttempt);
+            if (attempt.status !== ATTEMPT_STATUS.IN_PROGRESS) {
+                return { ended: attempt };
+            }
+
+            // Deadline passed: finalize now (this must be committed, so the
+            // error is thrown after the transaction)
+            if (hasDeadlinePassed(attempt)) {
+                return {
+                    ended: await expireLockedAttempt(attempt, transaction),
+                };
+            }
+
+            validateAnswers(attempt, answers);
+
+            const saved = await QuizAttemptRepository.update(
+                attemptId,
+                { answers: mergeAnswers(attempt.answers, answers) },
+                transaction
+            );
+
+            return { saved };
+        });
+
+        if (outcome.ended) {
+            throw attemptEndedError(outcome.ended);
+        }
+
+        return {
+            attemptId: outcome.saved.id,
+            status: outcome.saved.status,
+            saved: true,
+            savedAt: new Date().toISOString(),
+            answeredCount: Object.keys(outcome.saved.answers).length,
+        };
+    },
+
+    // Final submission. Score is calculated here, never by the client.
+    // Submitting an already finished attempt is safe: nothing is changed and
+    // the existing outcome is returned (alreadySubmitted: true).
+    async submitAttempt(userId, attemptId, answers) {
+        return sequelize.transaction(async (transaction) => {
+            const attempt = await QuizAttemptRepository.findByIdForUpdate(
+                attemptId,
+                transaction
+            );
+            assertOwner(attempt, userId);
+
+            if (attempt.status !== ATTEMPT_STATUS.IN_PROGRESS) {
+                return submitAttemptDTO(attempt, { alreadySubmitted: true });
+            }
+
+            validateAnswers(attempt, answers);
+
+            const now = new Date();
+            const expiresAt = new Date(attempt.expiresAt);
+            const expired = now.getTime() >= expiresAt.getTime();
+            const withinGrace =
+                now.getTime() < expiresAt.getTime() + SUBMIT_GRACE_MS;
+
+            // Past the deadline (and grace window): only saved answers count
+            const finalAnswers =
+                expired && !withinGrace
+                    ? attempt.answers || {}
+                    : mergeAnswers(attempt.answers, answers);
+
+            const updated = await QuizAttemptRepository.update(
+                attemptId,
+                {
+                    answers: finalAnswers,
+                    score: calculateScore(
+                        attempt.questionsSnapshot,
+                        finalAnswers
+                    ),
+                    submittedAt: expired ? expiresAt : now,
+                    status: expired
+                        ? ATTEMPT_STATUS.EXPIRED
+                        : ATTEMPT_STATUS.SUBMITTED,
+                },
+                transaction
+            );
+
+            logger.info(
+                {
+                    attemptId,
+                    userId,
+                    score: updated.score,
+                    totalMarks: updated.totalMarks,
+                    status: updated.status,
+                },
+                "Quiz attempt submitted"
+            );
+
+            return submitAttemptDTO(updated);
+        });
     },
 
     async getAttemptResult(userId, attemptId) {
-        const attempt =
-            await QuizAttemptRepository.findByIdWithQuiz(attemptId);
+        const existing = await QuizAttemptRepository.findById(attemptId);
+        assertOwner(existing, userId);
 
-        if (!attempt || attempt.userId !== userId) {
-            throw new AppError("Quiz attempt not found", 404);
-        }
+        // An attempt whose time ran out is finalized before it is shown
+        await finalizeIfExpired(attemptId);
 
-        if (attempt.status === "IN_PROGRESS") {
+        const attempt = await QuizAttemptRepository.findByIdWithQuiz(attemptId);
+
+        if (attempt.status === ATTEMPT_STATUS.IN_PROGRESS) {
             throw new AppError(
                 "You must submit the quiz before viewing the result",
-                400
+                409,
+                {
+                    code: "ATTEMPT_IN_PROGRESS",
+                    attemptId: attempt.id,
+                    quizId: attempt.quizId,
+                    status: attempt.status,
+                }
             );
         }
 
@@ -261,139 +401,30 @@ const QuizAttemptService = {
     },
 
     async getMyAttempts(userId) {
-        const attempts =
-            await QuizAttemptRepository.findByStudentWithQuiz(userId);
+        let attempts = await QuizAttemptRepository.findByStudentWithQuiz(
+            userId
+        );
+
+        // Attempts abandoned past their deadline are finalized so history
+        // and statistics never show them as still running.
+        const now = new Date();
+        const stale = attempts.filter(
+            (attempt) =>
+                attempt.status === ATTEMPT_STATUS.IN_PROGRESS &&
+                hasDeadlinePassed(attempt, now)
+        );
+
+        if (stale.length > 0) {
+            await Promise.all(
+                stale.map((attempt) => finalizeIfExpired(attempt.id))
+            );
+            attempts = await QuizAttemptRepository.findByStudentWithQuiz(
+                userId
+            );
+        }
+
         return attempts.map(attemptHistoryDTO);
     },
-
-    async saveAnswers(userId, attemptId, answers) {
-        const attempt = await QuizAttemptRepository.findById(attemptId);
-
-        if (!attempt || attempt.userId !== userId) {
-            throw new AppError("Quiz attempt not found", 404);
-        }
-
-        if (attempt.status !== "IN_PROGRESS") {
-            throw new AppError("This quiz attempt has already ended", 400);
-        }
-
-        if (
-            !answers ||
-            typeof answers !== "object" ||
-            Array.isArray(answers)
-        ) {
-            throw new AppError("Invalid answers format", 400);
-        }
-
-        const questions = attempt.questionsSnapshot;
-
-        const validQuestionIds = new Set(
-            questions.map((question) => String(question.questionId))
-        );
-
-        for (const [questionId, selectedAnswer] of Object.entries(answers)) {
-            if (!validQuestionIds.has(questionId)) {
-                throw new AppError("Invalid question ID in answers", 400);
-            }
-
-            if (
-                selectedAnswer !== null &&
-                !["A", "B", "C", "D"].includes(selectedAnswer)
-            ) {
-                throw new AppError("Invalid answer option", 400);
-            }
-        }
-
-        // Server-side expiry check
-        if (new Date() >= new Date(attempt.expiresAt)) {
-            throw new AppError(
-                "Time is up. Please submit your quiz.",
-                400
-            );
-        }
-
-        // Merge with previously saved answers
-        const updatedAnswers = {
-            ...attempt.answers,
-            ...answers,
-        };
-
-        const updatedAttempt = await QuizAttemptRepository.update(
-            attemptId,
-            { answers: updatedAnswers }
-        );
-
-        logger.info(
-            { attemptId, userId },
-            "Quiz answers autosaved"
-        );
-
-        return {
-            attemptId: updatedAttempt.id,
-            saved: true,
-            savedAt: new Date(),
-        };
-    },
-
-    async resumeAttempt(userId, attemptId) {
-        const attempt =
-            await QuizAttemptRepository.findByIdWithQuiz(attemptId);
-
-        if (!attempt || attempt.userId !== userId) {
-            throw new AppError("Quiz attempt not found", 404);
-        }
-
-        if (attempt.status !== "IN_PROGRESS") {
-            throw new AppError("This quiz attempt has already ended", 400);
-        }
-
-        const now = new Date();
-        const isExpired = now >= new Date(attempt.expiresAt);
-
-        if (isExpired) {
-            const questions = attempt.questionsSnapshot;
-            const answers = attempt.answers || {};
-
-            const score = questions.reduce((total, question) => {
-                const selectedAnswer =
-                    answers[String(question.questionId)];
-
-                return selectedAnswer === question.correctAnswer
-                    ? total + question.marks
-                    : total;
-            }, 0);
-
-            const updatedAttempt = await QuizAttemptRepository.update(
-                attemptId,
-                {
-                    score,
-                    submittedAt: now,
-                    status: "EXPIRED",
-                }
-            );
-
-            logger.info(
-                {
-                    attemptId,
-                    userId,
-                    score,
-                    totalMarks: attempt.totalMarks,
-                },
-                "Expired quiz attempt finalized"
-            );
-
-            return {
-                expired: true,
-                result: submitAttemptDTO(updatedAttempt),
-            };
-        }
-
-        return {
-            expired: false,
-            data: resumeAttemptDTO(attempt),
-        };
-    },
-
 };
 
 export default QuizAttemptService;
