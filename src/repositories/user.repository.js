@@ -1,4 +1,3 @@
-
 import { UserModel } from "../models/index.js";
 
 const UserRepository = {

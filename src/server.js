@@ -1,3 +1,4 @@
+
 import "dotenv/config";
 
 import app from "./app.js";
@@ -16,17 +17,22 @@ const startServer = async () => {
 
     await sequelize.authenticate();
 
-    logger.info("MySQL database connected successfully");
+    logger.info("Database connected successfully");
 
-    app.listen(PORT, () => {
+    const server = app.listen(PORT, "0.0.0.0", () => {
       logger.info(
         { port: PORT },
         "QuizMaster API server started"
       );
     });
 
+    server.on("error", (error) => {
+      logger.error({ err: error }, "Server startup failed");
+      process.exit(1);
+    });
+
   } catch (error) {
-    console.error("Unable to start QuizMaster server:", error.message);
+    logger.error({ err: error }, "Unable to start QuizMaster server");
     process.exit(1);
   }
 };

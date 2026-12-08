@@ -1,4 +1,3 @@
-
 const validate = (schema) => {
   return (req, res, next) => {
     const result = schema.safeParse(req.body);

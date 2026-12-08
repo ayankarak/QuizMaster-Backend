@@ -1,8 +1,23 @@
-
 import { Sequelize } from "sequelize";
 import dotenv from "dotenv";
+import fs from "node:fs";
 
 dotenv.config();
+
+const isProduction = process.env.NODE_ENV === "production";
+const useSSL = process.env.DB_SSL === "true";
+
+const dialectOptions = useSSL
+  ? {
+      ssl: {
+        minVersion: "TLSv1.2",
+        rejectUnauthorized: true,
+        ...(process.env.DB_SSL_CA_PATH && {
+          ca: fs.readFileSync(process.env.DB_SSL_CA_PATH),
+        }),
+      },
+    }
+  : {};
 
 const sequelize = new Sequelize(
   process.env.DB_NAME,
@@ -13,6 +28,9 @@ const sequelize = new Sequelize(
     port: Number(process.env.DB_PORT) || 3306,
     dialect: "mysql",
     logging: false,
+
+    dialectOptions,
+
     pool: {
       max: 10,
       min: 0,

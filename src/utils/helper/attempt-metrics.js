@@ -1,6 +1,3 @@
-// Shared attempt rules and calculations, so services and DTOs never
-// duplicate (or disagree about) scoring, pass/fail and timing logic.
-
 export const ATTEMPT_STATUS = {
     IN_PROGRESS: "IN_PROGRESS",
     SUBMITTED: "SUBMITTED",

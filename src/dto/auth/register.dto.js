@@ -1,4 +1,3 @@
-
 const registerDTO = (user) => {
   return {
     firstName: user.firstName,

@@ -1,4 +1,3 @@
-
 import sequelize from "../config/database.js";
 
 import QuizRepository from "../repositories/quiz.repository.js";
