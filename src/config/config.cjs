@@ -1,7 +1,6 @@
 require("dotenv").config();
 
 const fs = require("node:fs");
-
 const createDatabaseConfig = (environment) => {
   const isProduction = environment === "production";
   const useSSL = process.env.DB_SSL === "true";
