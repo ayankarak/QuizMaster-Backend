@@ -26,13 +26,11 @@ const QuizAttempt = (sequelize, DataTypes) => {
         },
       },
 
-      // Student answers, for example: { "1": "A", "2": "C" }
       answers: {
         type: DataTypes.JSON,
         allowNull: false,
       },
 
-      // Private snapshot used for reliable scoring
       questionsSnapshot: {
         type: DataTypes.JSON,
         allowNull: false,
